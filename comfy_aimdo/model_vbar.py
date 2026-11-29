@@ -28,9 +28,45 @@ _inference_memory_budgets = contextvars.ContextVar(
 # empty_cache() returns it.  It cannot be called from the allocation hook -
 # Torch holds its allocator lock across the driver call - but a VBAR fault that
 # is about to give up is a queue-safe boundary and a real, measured shortage.
+_native_cache_trim_env = os.environ.get("AIMDO_XPU_NATIVE_CACHE_TRIM")
 _native_cache_trim_enabled = (
-    os.environ.get("AIMDO_XPU_NATIVE_CACHE_TRIM", "1") != "0"
+    (_native_cache_trim_env != "0") if _native_cache_trim_env is not None else True
 )
+_native_cache_trim_batched_logged = False
+
+
+def _windows_batched_l0_active():
+    """Return True when Windows UR Level Zero v1 regular (batched) command lists
+    are active. Under Intel oneAPI 2026.2 + Windows Arc drivers, calling
+    torch.xpu.empty_cache() mid-streaming with batched command lists triggers
+    access violations inside ze_intel_gpu64.dll during zeCommandQueueExecuteCommandLists.
+    """
+    if sys.platform != "win32":
+        return False
+    if os.environ.get("UR_L0_USE_IMMEDIATE_COMMANDLISTS") == "1":
+        return False
+    if os.environ.get("SYCL_UR_USE_LEVEL_ZERO_V2") == "1":
+        return False
+    return True
+
+
+def _windows_native_cache_trim_allowed():
+    global _native_cache_trim_batched_logged
+    if not _native_cache_trim_enabled:
+        return False
+    explicit = os.environ.get("AIMDO_XPU_NATIVE_CACHE_TRIM")
+    if explicit is not None:
+        return explicit != "0"
+    if _windows_batched_l0_active():
+        if not _native_cache_trim_batched_logged:
+            _native_cache_trim_batched_logged = True
+            logging.info(
+                "comfy-aimdo: skipping mid-streaming torch.xpu.empty_cache() under "
+                "Windows Level Zero batched command lists to avoid driver AV; set "
+                "UR_L0_USE_IMMEDIATE_COMMANDLISTS=1 to enable safe native cache trimming"
+            )
+        return False
+    return True
 # empty_cache() calls sycl::free(), which can stall in the Level Zero/UMF
 # residency path under pressure, so this stays rate limited rather than
 # becoming a per-weight operation.
@@ -257,7 +293,7 @@ def _release_native_cache(device):
             and control.get_xpu_allocator_mode() == "native_hook"):
         return _release_linux_native_cache(device)
 
-    if (not _native_cache_trim_enabled
+    if (not _windows_native_cache_trim_allowed()
             or sys.platform != "win32"
             or control.implementation != "xpu"):
         return False

@@ -74,3 +74,29 @@ def test_completion_failure_prevents_copy(copy_owner, monkeypatch):
     with pytest.raises(RuntimeError, match="queue completion failed"):
         host_buffer.read_file_to_device(None, 0, 1024, 17, 4096, 0)
     assert events == [("budget", 0, 0)]
+
+
+@pytest.mark.parametrize(
+    "env,expected",
+    [
+        ({}, False),
+        ({"UR_L0_USE_IMMEDIATE_COMMANDLISTS": "0"}, False),
+        ({"UR_L0_USE_IMMEDIATE_COMMANDLISTS": "1"}, True),
+        ({"SYCL_UR_USE_LEVEL_ZERO_V2": "1"}, True),
+        ({"AIMDO_XPU_NATIVE_CACHE_TRIM": "1"}, True),
+        ({"UR_L0_USE_IMMEDIATE_COMMANDLISTS": "1", "AIMDO_XPU_NATIVE_CACHE_TRIM": "0"}, False),
+    ],
+)
+def test_windows_native_cache_trim_respects_commandlist_mode(monkeypatch, env, expected):
+    monkeypatch.setattr(model_vbar.sys, "platform", "win32")
+    monkeypatch.setattr(model_vbar, "_native_cache_trim_enabled", True)
+    monkeypatch.setattr(model_vbar, "_native_cache_trim_batched_logged", False)
+    for key in (
+        "UR_L0_USE_IMMEDIATE_COMMANDLISTS",
+        "SYCL_UR_USE_LEVEL_ZERO_V2",
+        "AIMDO_XPU_NATIVE_CACHE_TRIM",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    assert model_vbar._windows_native_cache_trim_allowed() is expected
