@@ -385,12 +385,16 @@ class ModelVBAR:
             if control.implementation == "xpu":
                 # The provider joins owned SYCL queues before these calls.
                 # A failed completion must prevent cache release/reclaim.
+                # Only gate empty_cache() on _windows_native_cache_trim_allowed():
+                # synchronization remains mandatory for retiring VBAR fences.
                 torch.xpu.synchronize(self.device)
-                torch.xpu.empty_cache()
+                if _windows_native_cache_trim_allowed():
+                    torch.xpu.empty_cache()
             else:
                 try:
                     torch.xpu.synchronize(self.device)
-                    torch.xpu.empty_cache()
+                    if _windows_native_cache_trim_allowed():
+                        torch.xpu.empty_cache()
                 except Exception:
                     pass
             try:
