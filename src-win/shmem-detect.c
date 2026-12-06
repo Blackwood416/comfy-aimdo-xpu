@@ -346,7 +346,20 @@ static bool sample_budget_deficit(uint64_t recorded_usage, ssize_t reserve,
      * ZE_RESULT_ERROR_OUT_OF_DEVICE_MEMORY because VBAR physical pages cannot
      * be demoted to make room.
      */
-    ssize_t wddm_headroom = MAX(reserve, (ssize_t)WDDM_BUDGET_HEADROOM);
+    ssize_t effective_reserve = reserve;
+#if defined(AIMDO_XPU)
+    /* On Windows, DXCore/DXGI Budget is already reduced below physical
+     * vram_capacity by the OS reservation. Discount that OS reservation from
+     * the caller's physical reserve so large --reserve-vram values are not
+     * double-counted, while keeping the WDDM_BUDGET_HEADROOM floor intact. */
+    if (vram_capacity > effective_budget) {
+        ssize_t os_reserve = (ssize_t)(vram_capacity - effective_budget);
+        effective_reserve = effective_reserve > os_reserve
+            ? effective_reserve - os_reserve
+            : 0;
+    }
+#endif
+    ssize_t wddm_headroom = MAX(effective_reserve, (ssize_t)WDDM_BUDGET_HEADROOM);
     *sampled_deficit = (ssize_t)effective_usage + wddm_headroom -
                        (ssize_t)effective_budget;
 #if defined(AIMDO_XPU)
@@ -365,11 +378,7 @@ static bool sample_budget_deficit(uint64_t recorded_usage, ssize_t reserve,
     used_nvml = nvml_device && aimdo_nvml_memory_info(nvml_device, &free_vram, &total_vram);
 #endif
     if (used_nvml || CHECK_CU(cuMemGetInfo(&free_vram, &total_vram))) {
-#if defined(AIMDO_XPU)
-        ssize_t headroom = MAX(reserve, (ssize_t)WDDM_BUDGET_HEADROOM);
-#else
         ssize_t headroom = used_nvml ? NVML_BUDGET_HEADROOM : CUDA_BUDGET_HEADROOM / 2;
-#endif
         ssize_t deficit_cuda = headroom - (ssize_t)free_vram;
 
         log(DEBUG,
