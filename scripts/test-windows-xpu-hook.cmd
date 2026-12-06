@@ -1,5 +1,5 @@
 @echo off
-rem Build and run the Windows Unified Runtime hook unit test.
+rem Build and run the Windows Unified Runtime hook and WDDM budget unit tests.
 rem
 rem The test includes src-xpu/ur-usm-detour.c directly and scripts the AIMDO
 rem side, so it needs neither a device nor Detours. It is the Windows
@@ -53,6 +53,15 @@ cl.exe /nologo /O2 /MD /W3 /I"%DETOURS_INCLUDE%" ^
     /link /LIBPATH:"%DETOURS_LIB_DIR%" detours.lib kernel32.lib
 if errorlevel 1 exit /b 1
 "%BUILD_DIR%\windows_copy_residency_unit.exe"
+if errorlevel 1 exit /b 1
+
+cl.exe /nologo /O2 /MD /W3 /DAIMDO_XPU /I"%ROOT_DIR%\src" /I"%ROOT_DIR%\src-win" /FIcompiler.h ^
+    "%ROOT_DIR%\tests\windows_wddm_budget_unit.c" ^
+    /Fo"%BUILD_DIR%\\" /Fe"%BUILD_DIR%\windows_wddm_budget_unit.exe" ^
+    /link dxcore.lib dxgi.lib dxguid.lib kernel32.lib
+if errorlevel 1 exit /b 1
+
+"%BUILD_DIR%\windows_wddm_budget_unit.exe"
 if errorlevel 1 exit /b 1
 
 endlocal
